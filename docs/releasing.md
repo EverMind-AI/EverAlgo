@@ -237,9 +237,19 @@ b. **Then** query PyPI for the exact version you tagged, with a cache-bust query
    latest final release and skips pre-releases, so after an `rc` it still names the previous
    final version (see Rationale).
 
-The PyPI JSON index lags the actual upload by up to a few minutes (see Rationale). A
-`Not Found` on a first query immediately after the job finishes is normal; the upload itself
-is already live for `pip install`.
+c. **Before installing it to check, confirm the simple index lists it.** pip and uv resolve
+   versions through this index, not through the JSON API:
+   ```bash
+   curl -s "https://pypi.org/simple/everalgo-<dist>/" \
+        -H "Accept: application/vnd.pypi.simple.v1+json" \
+     | python3 -c "import sys, json; print('<X.Y.Z>' in json.load(sys.stdin)['versions'])"
+   ```
+   Install only once this prints `True`; before that, a clean venv still resolves the
+   previous version.
+
+PyPI's indexes lag the actual upload by up to a few minutes, each by its own amount (see
+Rationale). A `Not Found` from step b, or `False` from step c, on a first query right after
+the job finishes is normal: the upload succeeded and the indexes catch up on their own.
 
 A failed OIDC upload **does not consume** the version number — PyPI registers versions
 only on successful upload — so a failed publish is safe to fix and retry under the same
@@ -296,11 +306,17 @@ so future maintainers can reason about tool migrations without rewriting policy.
   returned 401; the current floor lives in `.gitlab-ci.yml`.
 - **Why a failed upload does not burn the version.** PyPI registers a version only on
   successful upload. Retrying under the same tag is safe; no TestPyPI dry run is required.
-- **Why the PyPI JSON index lags.** PyPI's JSON API (`pypi.org/pypi/<pkg>/json` and
-  `pypi.org/pypi/<pkg>/<version>/json`) is served via Fastly CDN with an independent
-  freshness window. A successful upload is immediately installable via `pip install`, but
-  the JSON index can take a minute or two to reflect it. Trust the job trace's
-  `Job succeeded` over the JSON.
+- **Why PyPI's indexes lag.** PyPI serves the JSON API (`pypi.org/pypi/<pkg>/json` and
+  `pypi.org/pypi/<pkg>/<version>/json`) and the simple index (`pypi.org/simple/<pkg>/`)
+  through Fastly CDN, each page with its own freshness window, and pip and uv resolve
+  versions through the simple index
+  (<https://packaging.python.org/en/latest/specifications/simple-repository-api/>). So an
+  upload is not installable the moment the job ends. For `everalgo-user-memory` 0.11.0 on
+  2026-12-03: within about 75 seconds of the upload the release route listed it while the
+  project route and the simple index did not, and an unpinned install in a clean venv
+  resolved 0.10.1; at 75 seconds the project route had caught up but the simple index,
+  queried with a cache-bust parameter, still ended at 0.11.0rc1; it listed 0.11.0 by 84
+  seconds. Trust the job trace's `Job succeeded` over any index.
 - **Why verification queries the release route.** PyPI documents the project route
   `/pypi/<project>/json` as metadata "at the latest version", and the release route
   `/pypi/<project>/<version>/json` as metadata for one specific version
