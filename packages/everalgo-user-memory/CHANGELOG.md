@@ -6,6 +6,10 @@ follows [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
+Promotes 0.11.0rc1 unchanged; see the release-candidate entry below for the change. Cloud ran `==0.11.0rc1` in an isolated environment built on its production release: one English conversation from a single owner, with a topic shift, went through add, flush, boundary-triggered extraction and the asynchronous steps after them, the user profile included, with no error logged. The engine does not set `source_id` yet, so that run covers only the path without ids, where nothing changes; recording and cleaning up sources has been exercised by this package's tests, not yet by a host.
+
 ## [0.11.0rc1] - 2026-12-03
 
 ### Added
@@ -435,7 +439,8 @@ The first release candidate of 0.9.0, and the first release since the 0.8.0 rele
 - `ProfileExtractor` signature changed from separate `memcell` + `cluster_episodes` parameters to a single `memcells: Sequence[MemCell]` list, matching the other extractor contracts.
 - `Episode`, `Foresight`, `AtomicFact`, `Profile` schemas dropped `parent_id` / `parent_type` fields and the `id` field; schemas now carry only the minimal required fields plus `ConfigDict(extra="allow")`.
 
-[Unreleased]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.11.0rc1...HEAD
+[Unreleased]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.11.0...HEAD
+[0.11.0]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.11.0rc1...everalgo-user-memory/v0.11.0
 [0.11.0rc1]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.10.1...everalgo-user-memory/v0.11.0rc1
 [0.10.1]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.10.1rc1...everalgo-user-memory/v0.10.1
 [0.10.1rc1]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.10.0...everalgo-user-memory/v0.10.1rc1
