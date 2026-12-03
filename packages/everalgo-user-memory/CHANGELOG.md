@@ -6,6 +6,8 @@ follows [Semantic Versioning 2.0](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.11.0rc1] - 2026-12-03
+
 ### Added
 
 - `ProfileExtractor.aextract_from_episodes`: when an Episode carries the extra field `source_id`, every item and pending entry records the ids of the Episodes it came from in `source_ids` (the narratives holding its quote; the whole batch with the item checks off). Updates, merges and dropped duplicates join their sources to the item's, at most the newest 32, and `source_ids_incomplete` marks an item that may also come from Episodes it does not list. The model is shown nothing new: the messages are byte for byte those of a call without ids, and without ids nothing changes.
@@ -433,7 +435,8 @@ The first release candidate of 0.9.0, and the first release since the 0.8.0 rele
 - `ProfileExtractor` signature changed from separate `memcell` + `cluster_episodes` parameters to a single `memcells: Sequence[MemCell]` list, matching the other extractor contracts.
 - `Episode`, `Foresight`, `AtomicFact`, `Profile` schemas dropped `parent_id` / `parent_type` fields and the `id` field; schemas now carry only the minimal required fields plus `ConfigDict(extra="allow")`.
 
-[Unreleased]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.10.1...HEAD
+[Unreleased]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.11.0rc1...HEAD
+[0.11.0rc1]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.10.1...everalgo-user-memory/v0.11.0rc1
 [0.10.1]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.10.1rc1...everalgo-user-memory/v0.10.1
 [0.10.1rc1]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.10.0...everalgo-user-memory/v0.10.1rc1
 [0.10.0]: https://github.com/EverMind-AI/EverAlgo/compare/everalgo-user-memory/v0.10.0rc1...everalgo-user-memory/v0.10.0
