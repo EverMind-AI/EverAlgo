@@ -27,6 +27,14 @@ quote the English list misses, or a quote in any other language, is read this wa
 
 Neither check calls the model again. The reply-only fields ``pattern``, ``quote``, ``regular`` and ``pending`` never
 reach a stored item (``_merge._REPLY_ONLY_FIELDS``).
+
+Sources. When the batch's Episodes carry ids (``_items``), every item and pending entry these checks pass on records
+the Episodes it came from: each narrative holding one of its quotes (:func:`_quote_hits`), not only the first one found.
+A confirmed entry adds its own sources to the item it becomes. An update that keeps its item's description needs no
+quote; it records the narratives holding its quote when it has one, else those of the days its new grounding names that
+the stored grounding does not, else the whole batch, and nothing when it changes neither description nor grounding.
+With the checks off nothing is quoted, so every item written records the whole batch. An Episode without an id that an
+item comes from makes its sources incomplete; a batch with no ids at all records nothing.
 """
 
 from __future__ import annotations
@@ -38,6 +46,14 @@ import unicodedata
 from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
+from everalgo.user_memory.profile._items import (
+    _SOURCE_KEYS,
+    SOURCES,
+    SOURCES_INCOMPLETE,
+    _join_sources,
+    _source_id,
+    _source_ids,
+)
 from everalgo.user_memory.profile._merge import _REPLY_ONLY_FIELDS, _identity_key, _scrub
 from everalgo.utils import format_date
 
@@ -268,8 +284,99 @@ def _find_quote(quote: str, folded_narratives: Sequence[str]) -> int | None:
     return None
 
 
+def _quote_hits(quote: str, folded_narratives: Sequence[str]) -> list[int]:
+    """Indices of every narrative holding ``quote``, by the first test of :func:`_find_quote` that finds it anywhere.
+
+    Empty exactly when :func:`_find_quote` finds nothing, so the checks pass the same items either way.
+    """
+    folded = _fold(quote)
+    if _size(folded) < _MIN_QUOTE_CHARS:
+        return []
+    hits = [i for i, narrative in enumerate(folded_narratives) if folded in narrative]
+    if hits:
+        return hits
+    pieces = [_fold(piece) for piece in _ELLIPSIS.split(quote) if _size(_fold(piece)) >= _MIN_PIECE_CHARS]
+    if len(pieces) > 1:
+        hits = [i for i, narrative in enumerate(folded_narratives) if all(piece in narrative for piece in pieces)]
+        if hits:
+            return hits
+    return [
+        i
+        for i, narrative in enumerate(folded_narratives)
+        if difflib.SequenceMatcher(None, folded, narrative, autojunk=False)
+        .find_longest_match(0, len(folded), 0, len(narrative))
+        .size
+        >= _NEAR_QUOTE * len(folded)
+    ]
+
+
+def _item_hits(item: Mapping[str, Any], folded_narratives: Sequence[str]) -> list[int]:
+    """Indices of the narratives holding any of the item's quotes, in order, each once."""
+    return sorted({i for q in _quotes(item) for i in _quote_hits(q, folded_narratives)})
+
+
 def _quote_found(item: Mapping[str, Any], folded_narratives: Sequence[str]) -> bool:
     return any(_find_quote(q, folded_narratives) is not None for q in _quotes(item))
+
+
+# ---------------------------------------------------------------- sources
+
+
+def _sources_of(episodes: Sequence[Episode], hits: Sequence[int]) -> dict[str, Any]:
+    """The source fields for an item coming from ``episodes[i]`` for each ``i`` in ``hits``.
+
+    {} when no Episode of the batch carries an id: the host records no sources. Incomplete when one of the hit
+    Episodes carries none.
+    """
+    if not _source_ids(episodes):
+        return {}
+    hit = [episodes[i] for i in hits]
+    out: dict[str, Any] = {SOURCES: _source_ids(hit)}
+    if any(_source_id(episode) is None for episode in hit):
+        out[SOURCES_INCOMPLETE] = True
+    return out
+
+
+def _sourced(item: Mapping[str, Any], sources: Mapping[str, Any]) -> dict[str, Any]:
+    """``item`` without any source fields of its own, with ``sources`` set (an item never sets its own)."""
+    out = {k: v for k, v in item.items() if k not in _SOURCE_KEYS}
+    return {**out, **sources}
+
+
+def _join_entry(entry: Mapping[str, Any], item: Mapping[str, Any]) -> dict[str, Any]:
+    """The source fields of a pending ``entry`` joined with ``item``'s; incomplete when the entry was held unrecorded."""
+    joined = _join_sources(entry, item)
+    if joined and SOURCES not in entry:
+        joined[SOURCES_INCOMPLETE] = True
+    return joined
+
+
+def _grounding_hits(
+    item: Mapping[str, Any], old: _Item | None, episodes: Sequence[Episode], folded: Sequence[str], *, tz: tzinfo
+) -> list[int]:
+    """The narratives an update that may carry no found quote comes from.
+
+    Those holding its quote; else those of the days its grounding names that ``old``'s does not; else the batch.
+    """
+    hits = _item_hits(item, folded)
+    if hits:
+        return hits
+    stored_dates = _dates_in(_stored_grounding(old)) if old is not None else set()
+    new_days = _dates_in(_grounding(item)) - stored_dates
+    hits = [i for i, episode in enumerate(episodes) if _day(episode.timestamp, tz=tz) in new_days]
+    return hits or list(range(len(episodes)))
+
+
+def _stored_grounding(item: _Item) -> str:
+    return getattr(item, "evidence", None) or getattr(item, "basis", None) or ""
+
+
+def _adds_content(item: Mapping[str, Any], old: _Item | None) -> bool:
+    """True unless ``item`` updates ``old`` keeping both its description and its grounding."""
+    if old is None:
+        return True
+    same_description = _identity_key(item.get("description")) == _identity_key(old.description)
+    return not same_description or (_grounding(item) or "") != _stored_grounding(old)
 
 
 def _mostly_han(folded: str) -> bool:
@@ -346,10 +453,15 @@ def _expire_pending(pending: list[dict[str, Any]], now: int) -> None:
 
 
 def _hold(bucket: str, item: Mapping[str, Any], observed_at: int, pending: list[dict[str, Any]]) -> bool:
-    """Put ``item`` on the pending list unless an entry already states it; True when it was added."""
+    """Put ``item`` on the pending list unless an entry already states it; True when it was added.
+
+    An entry that already states it takes the item's sources.
+    """
     description = item.get("description") or ""
-    if any(_overlap(description, entry["description"]) >= _SAME_PATTERN for entry in pending):
-        return False
+    for entry in pending:
+        if _overlap(description, entry["description"]) >= _SAME_PATTERN:
+            entry.update(_join_entry(entry, item))
+            return False
     fields = _scrub(_without_reply_fields(item))
     if fields is None:
         return False
@@ -396,15 +508,22 @@ def check_init_items(
         A copy of ``data`` whose ``explicit_info`` and ``implicit_traits`` hold the items to write.
     """
     folded = [_fold(episode.episode) for episode in episodes]
+    track_sources = bool(_source_ids(episodes))
     observed_at = episodes[-1].timestamp
     out = dict(data)
     dropped = held = 0
     for bucket in ("explicit_info", "implicit_traits"):
         kept = []
-        for item in data.get(bucket) or []:
-            if not _quote_found(item, folded):
+        for reply_item in data.get(bucket) or []:
+            if track_sources:
+                hits = _item_hits(reply_item, folded)
+                sources = _sources_of(episodes, hits) if hits else None
+            else:
+                sources = {} if _quote_found(reply_item, folded) else None
+            if sources is None:
                 dropped += 1
                 continue
+            item = _sourced(reply_item, sources)
             if _is_pattern(bucket, item) and not _shows_regularity(item, folded):
                 held += _hold(bucket, item, observed_at, pending)
                 continue
@@ -414,11 +533,15 @@ def check_init_items(
     return out
 
 
-def unchecked_init_items(data: dict[str, Any]) -> dict[str, Any]:
-    """An Episode INIT reply with the checks off: every item kept as written, its reply-only fields dropped."""
+def unchecked_init_items(data: dict[str, Any], episodes: Sequence[Episode]) -> dict[str, Any]:
+    """An Episode INIT reply with the checks off: every item kept as written, its reply-only fields dropped.
+
+    Nothing is quoted, so every item records the whole batch as its sources.
+    """
+    sources = _sources_of(episodes, range(len(episodes)))
     out = dict(data)
     for bucket in ("explicit_info", "implicit_traits"):
-        out[bucket] = [_without_reply_fields(item) for item in data.get(bucket) or []]
+        out[bucket] = [_sourced(_without_reply_fields(item), sources) for item in data.get(bucket) or []]
     return out
 
 
@@ -449,6 +572,7 @@ def check_update_ops(
         The operations to merge; ``[{"action": "none"}]`` when none is left.
     """
     folded = [_fold(episode.episode) for episode in episodes]
+    track_sources = bool(_source_ids(episodes))
     observed_at = episodes[-1].timestamp
     out: list[dict[str, Any]] = []
     confirmed: set[int] = set()
@@ -463,15 +587,20 @@ def check_update_ops(
             continue
         bucket: Any = op.get("type")
         item = op.get("data") or {}
-        if _needs_quote(op, stored) and not _quote_found(item, folded):
+        sources = _op_sources(op, stored, episodes, folded, track_sources=track_sources, tz=tz)
+        if sources is None:
             dropped += 1
             continue
+        item = _sourced(item, sources)
         if action == "add" and _is_pattern(bucket, item):
-            verdict = _pattern_add(item, pending, episodes, folded, confirmed, tz=tz)
+            verdict, k = _pattern_add(item, pending, episodes, folded, confirmed, tz=tz)
             if verdict == "hold":
                 held += _hold(bucket, item, observed_at, pending)
             if verdict != "write":
                 continue
+            if k is not None:
+                # The confirmed entry's earlier occasions are this item's sources too.
+                item = {**item, **_join_entry(pending[k], item)}
         out.append({**op, "data": _without_reply_fields(item)})
     if confirmed:
         pending[:] = [entry for i, entry in enumerate(pending) if i not in confirmed]
@@ -479,13 +608,17 @@ def check_update_ops(
     return out or [{"action": "none"}]
 
 
-def unchecked_update_ops(ops: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The operations with the checks off: ``confirm`` read as an add, reply-only fields dropped, nothing held."""
+def unchecked_update_ops(ops: Sequence[Mapping[str, Any]], episodes: Sequence[Episode]) -> list[dict[str, Any]]:
+    """The operations with the checks off: ``confirm`` read as an add, reply-only fields dropped, nothing held.
+
+    Nothing is quoted, so every add and update records the whole batch as its sources.
+    """
+    sources = _sources_of(episodes, range(len(episodes)))
     out = []
     for reply_op in ops:
         op = _as_add(reply_op) if reply_op.get("action") == "confirm" else dict(reply_op)
         if op is not None and op.get("action") in ("add", "update"):
-            op = {**op, "data": _without_reply_fields(op.get("data") or {})}
+            op = {**op, "data": _sourced(_without_reply_fields(op.get("data") or {}), sources)}
         if op is not None:
             out.append(op)
     return out or [{"action": "none"}]
@@ -499,19 +632,19 @@ def _pattern_add(
     confirmed: set[int],
     *,
     tz: tzinfo,
-) -> str:
+) -> tuple[str, int | None]:
     """What becomes of a pattern add: ``write``, ``hold`` or ``repeat`` (a second proposal for an entry written).
 
     One that repeats a pending entry is written and its entry recorded in ``confirmed``; any other is written when
-    its quote shows regularity, else held.
+    its quote shows regularity, else held. The second value is the entry a written add confirms, else None.
     """
     k = _match_pending(item, pending, episodes, tz=tz)
     if k is not None and k in confirmed:
-        return "repeat"
+        return "repeat", None
     if k is not None:
         confirmed.add(k)
-        return "write"
-    return "write" if _shows_regularity(item, folded) else "hold"
+        return "write", k
+    return ("write" if _shows_regularity(item, folded) else "hold"), None
 
 
 def _as_add(op: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -524,14 +657,48 @@ def _as_add(op: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"action": "add", "type": bucket, "data": data}
 
 
+def _op_sources(
+    op: Mapping[str, Any],
+    stored: Mapping[str, Sequence[_Item]],
+    episodes: Sequence[Episode],
+    folded: Sequence[str],
+    *,
+    track_sources: bool,
+    tz: tzinfo,
+) -> dict[str, Any] | None:
+    """Source fields for an add or update; None when the operation needs a quote and none is found.
+
+    If no Episode has a source ID, stop after the first quote match. An update that keeps the description needs
+    no quote. If the update also keeps the grounding, it adds no source.
+    """
+    item = op.get("data") or {}
+    needs_quote = _needs_quote(op, stored)
+    if not track_sources:
+        return {} if not needs_quote or _quote_found(item, folded) else None
+    if needs_quote:
+        hits = _item_hits(item, folded)
+        return _sources_of(episodes, hits) if hits else None
+    old = _stored_item(op, stored)
+    if not _adds_content(item, old):
+        return {}
+    return _sources_of(episodes, _grounding_hits(item, old, episodes, folded, tz=tz))
+
+
+def _stored_item(op: Mapping[str, Any], stored: Mapping[str, Sequence[_Item]]) -> _Item | None:
+    """The stored item an update names, else None (an add, or an index outside the bucket)."""
+    if op.get("action") != "update":
+        return None
+    bucket: Any = op.get("type")
+    items = stored.get(bucket) or []
+    index = op.get("index")
+    return items[index] if isinstance(index, int) and 0 <= index < len(items) else None
+
+
 def _needs_quote(op: Mapping[str, Any], stored: Mapping[str, Sequence[_Item]]) -> bool:
     """True for an add, and for an update that changes its stored item's description (or names no stored item)."""
     if op.get("action") == "add":
         return True
-    bucket: Any = op.get("type")
-    items = stored.get(bucket) or []
-    index = op.get("index")
-    old = items[index] if isinstance(index, int) and 0 <= index < len(items) else None
+    old = _stored_item(op, stored)
     return old is None or _identity_key((op.get("data") or {}).get("description")) != _identity_key(old.description)
 
 

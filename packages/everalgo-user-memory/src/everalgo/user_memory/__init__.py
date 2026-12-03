@@ -12,7 +12,7 @@ from everalgo.user_memory.boundary import BoundaryDetector, Cuts, to_memcells
 from everalgo.user_memory.episode import EpisodeExtractor, EpisodeSummarizer
 from everalgo.user_memory.foresight import ForesightExtractor
 from everalgo.user_memory.language import LanguageDetector
-from everalgo.user_memory.profile import ProfileExtractor
+from everalgo.user_memory.profile import ProfileExtractor, SourceCleanup, drop_deleted_sources, infer_sources
 from everalgo.user_memory.reflect import EpisodeReflector
 
 __all__ = [
@@ -26,6 +26,9 @@ __all__ = [
     "LanguageDetector",
     "OutputLanguage",
     "ProfileExtractor",
+    "SourceCleanup",
+    "drop_deleted_sources",
+    "infer_sources",
     "to_memcells",
 ]
 

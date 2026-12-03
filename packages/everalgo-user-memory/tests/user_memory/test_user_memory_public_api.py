@@ -8,7 +8,7 @@ from everalgo.testing.fake_llm import FakeLLMClient
 
 
 def test_public_symbols_exported() -> None:
-    """4 Extractors + EpisodeReflector + EpisodeSummarizer + LanguageDetector + OutputLanguage + the boundary re-exports."""
+    """4 Extractors + EpisodeReflector + EpisodeSummarizer + LanguageDetector + OutputLanguage + the profile source helpers + the boundary re-exports."""
     for name in (
         "AtomicFactExtractor",
         "BoundaryDetector",
@@ -20,6 +20,9 @@ def test_public_symbols_exported() -> None:
         "LanguageDetector",
         "OutputLanguage",
         "ProfileExtractor",
+        "SourceCleanup",
+        "drop_deleted_sources",
+        "infer_sources",
         "to_memcells",
     ):
         assert hasattr(everalgo.user_memory, name)
@@ -39,6 +42,9 @@ def test_dunder_all_lists_exactly_the_public_symbols() -> None:
             "LanguageDetector",
             "OutputLanguage",
             "ProfileExtractor",
+            "SourceCleanup",
+            "drop_deleted_sources",
+            "infer_sources",
             "to_memcells",
         ]
     )

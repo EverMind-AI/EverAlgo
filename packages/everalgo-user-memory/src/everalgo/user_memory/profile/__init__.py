@@ -5,9 +5,11 @@ below it: ``_extractor`` (:class:`ProfileExtractor`) wires ``_stages`` (prompt t
 ``_replies``: reply models and LLM callsites), ``_render`` (what the model is shown), ``_compact_ops`` (COMPACT and
 REGROUP operations, over ``_merge``), ``_do_not_record`` (the do-not-record list: how a matter enters and leaves it
 and how redundant entries are merged past its cap, over ``_pending`` and ``_merge``), ``_pending`` (the Episode item
-checks: a quote for every item, pattern items held on the ``pending`` list until repeated, over ``_merge``) and
-``_merge`` (UPDATE ops, the account-number scrub, dedupe, the stored profile); ``_render`` and ``_merge`` share only
-``_items``.
+checks: a quote for every item, pattern items held on the ``pending`` list until repeated, and the Episodes each item
+comes from, over ``_merge``) and ``_merge`` (UPDATE ops, the account-number scrub, dedupe, the stored profile);
+``_render`` and ``_merge`` share only ``_items``, which also holds how an item records its sources. Beside the
+extractor, ``_sources`` (:func:`drop_deleted_sources`, :func:`infer_sources`, over ``_pending`` and ``_merge``) is what
+a host runs without the model when Episodes are deleted.
 
 Log lines:
     The lines below are a contract: each starts with ``profile <event>:`` followed by space-separated
@@ -76,6 +78,12 @@ Log lines:
         reply that is not valid logs ``profile do-not-record merge reply invalid: matters=`` (WARNING) and leaves
         the list as it is.
 
+    ``profile sources dropped: deleted= removed= lost= unsourced= pending_dropped=`` (INFO)
+        Once per :func:`drop_deleted_sources` call: the deleted ids passed, the items removed, the items kept that lost
+        sources, the items recording none and the pending entries dropped.
+    ``profile sources inferred: items= episodes=`` (INFO)
+        Once per :func:`infer_sources` call: the items given sources and the Episodes passed.
+
     The Episode-path entry line, ``extracting profile from Episodes: ...``, carries ``categories=``, the size of
     the caller's category snapshot after normalisation. Both entry lines log ``output_language`` once it is
     validated, as the :class:`OutputLanguage` member's value or ``None``. The REGROUP lines name the group by
@@ -84,6 +92,7 @@ Log lines:
 
 from __future__ import annotations
 
-__all__ = ["ProfileExtractor"]
+__all__ = ["ProfileExtractor", "SourceCleanup", "drop_deleted_sources", "infer_sources"]
 
 from everalgo.user_memory.profile._extractor import ProfileExtractor
+from everalgo.user_memory.profile._sources import SourceCleanup, drop_deleted_sources, infer_sources
