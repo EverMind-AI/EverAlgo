@@ -54,7 +54,9 @@ class ProfileExtractor:
 
 `owner_name` 非空时，EverAlgo 使用姓名；没有有效姓名时回退到 `owner_id`。叙事不包含已确定目标引用的 Episode 会被排除。至少需要一项包含目标引用。
 
-只传入自上次调用以来、已存 profile 尚未消费过的 Episode（见 [EverOS 职责](#everos-职责)）。EverOS 必须在调用前完成 Episode 去重；本接口不接收存储标识。
+只传入自上次调用以来、已存 profile 尚未消费过的 Episode（见 [EverOS 职责](#everos-职责)）。EverOS 必须在调用前完成 Episode 去重。
+
+Episode 可以用额外字段 `source_id`（非空字符串）带上调用方自己的 ID。它不会给模型看；条目把它记为来源（见 [条目来源](#条目来源)）。不带它，行为不变。
 
 ### `owner_id`
 
@@ -236,6 +238,20 @@ UPDATE 的 `allow` 操作（`{"action": "allow", "matter": <编号>, "quote"}`�
 
 返回的 `do_not_record` 是清单当前的完整内容。清单非空，或者 `old_profile` 带有这个字段时都会返回，所以空数组表示所有事都已撤回：调用方要用它整份替换已存的清单；保留旧值或把新旧合并，都会让这个人已经放开的事继续被挡住。
 
+## 条目来源
+
+Episode 带 `source_id` 时，Episode 路径写出的每个条目都在额外字段 `source_ids` 里记下它来自哪些 Episode，按从旧到新排列；待定条目也一样。记来源不调模型，也不改模型看到的任何内容：每次调用的消息和不带 ID 时逐字节相同。
+
+- **记哪些 Episode。** 条目检查打开时，记这批里含有该条目任一引文的所有叙事，不只是找到的第一条。不改 description 的 update 不要求引文：有引文就记含引文的叙事；没有就记新依据里出现、旧依据里没有的那些日期当天的叙事；再没有就记整批；description 和依据都没变时什么也不记。条目检查关闭时，每个写出的条目都记整批。
+- **来源只增不减。** update 把自己的来源并到条目原有的来源上：新的说法里仍可能带着早先 Episode 的内容。去重时被丢掉的那份把来源交给保留的那份；COMPACT 或 REGROUP 的合并取所有被合并条目的来源；拆分出的各块和挪到事实里的特质保留原条目的来源。待定条目被确认时，把来源交给它变成的条目。
+- **上限。** 最多保留最新的 32 个 ID。
+- **`source_ids_incomplete: true`** 表示条目可能还来自没列出的 Episode：上限截掉了 ID，或者一个没有来源的旧条目并了进来，或者命中的 Episode 没带 ID。
+
+下面两个函数使用来源，都不调模型：
+
+- **`drop_deleted_sources(profile, deleted)`** 把已删除的 Episode（传它们的 `source_id`）从已存的 profile 里拿掉，返回 `SourceCleanup`。所有 ID 都被删、而且没有标 incomplete 或 inferred 的条目被去掉（`removed`）。只被删了一部分 ID 的条目保留剩下的 ID，并标上 `source_ids_lost: true`（`lost`）：它说的内容可能仍来自被删的 Episode，只有重读剩下的 Episode 才能判断。没有来源的条目原样保留（`unsourced`）：无法判断里面有没有被删的内容。待定条目只要有一个 ID 被删就丢掉。不记录清单保留：删掉一段对话不等于撤回在其中提出的请求。返回的 `profile` 的 `summary` 按条目重新生成，`timestamp` 和额外字段保留。
+- **`infer_sources(profile, episodes, tz=UTC)`** 给调用方开始传 ID 之前存下的条目和待定条目补上来源：取 `episodes` 里观察日期落在条目依据写到的日期、或条目 `observed_at` 当天的那些 Episode，并标上 `source_ids_inferred: true`。`drop_deleted_sources` 不会直接去掉这种条目，只标 lost。没有匹配到 Episode 的条目仍然没有来源。`tz` 要和调用提取时用的一致。
+
 ## 证件号与账号
 
 description 里带证件号或账号的条目——12 位及以上数字，半角或全角，数字之间可以有空格或连字符，末尾可带 X——在两条路径的每个阶段都被丢弃，待定条目也一样。这类号码出现在 `evidence` 或 `basis` 里时被替换为 `***`，条目保留。带国家码的手机号、带区号的座机号或连写的年份也可能匹配这个规则，会被同样处理。
@@ -275,6 +291,8 @@ LLM 的回复不是该阶段的合法输出时（不是可解析的 JSON，或�
 7. 组装并传入当前完整的 `explicit_info` 分类快照；当前没有可用分类时传入 `None`。
 8. 持久化返回的 Profile——包括 `timestamp`、每条条目的 `observed_at` 和两个额外字段，下一次调用要读它们——并且只在持久化成功后推进水位线；EverAlgo 保持无状态。用返回的额外字段整体替换已存的值，空列表也一样。
 9. 不在任何展示给终端用户的内容里出现 `do_not_record` 和 `pending`，并在清空、导出或删除 profile 时一并处理它们：`pending` 里是从对话中读出、尚未写进 profile 的内容。
+10. 要记录条目来源，就给每个 Episode 设 `source_id`（例如它的 entry id），把条目上的 `source_ids*` 字段和条目一起存下；除非产品另有决定，不在给终端用户看的内容里出现这些字段。
+11. 调用方删除 Episode 时，用被删 Episode 的 ID 和用户已存的 profile 调用 `drop_deleted_sources`。保存结果时，使用与抽取相同的并发控制。`lost` 和 `unsourced` 里的条目可能仍含有已删除的内容。如果产品要求完整清理，应从现存的 Episode 重建 profile。`infer_sources` 可帮助标记旧条目，但按日期匹配可能漏记来源，不能代替重建。
 
 现有 EverOS Episode 记录已经携带 Episode ID、叙事文本、观察时间戳和 `owner_id`，但不携带 `owner_name`。上游集成应在参与人元数据有姓名时解析并传入；无法获得姓名时依赖 `owner_id` 回退。
 

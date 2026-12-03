@@ -6,10 +6,10 @@ profile's own date, untouched items included. Operations name the items they cha
 shown, so everything else stays as stored.
 
 Every item no operation names passes through as the same object, so its host keys and its ``observed_at`` survive.
-A merge keeps the first named item's host keys and the newest ``observed_at`` of the items it merges; a split's
-first piece that builds keeps the item's host keys and every piece keeps its date, the later pieces arriving without
-host keys; an update keeps both; a move keeps the trait's date only, so the host gives the new explicit_info item an
-id of that bucket. Every item an operation writes passes ``_merge._scrub``.
+A merge keeps the first named item's host keys, the newest ``observed_at`` of the items it merges and the sources of
+all of them (``_items``); a split's first piece that builds keeps the item's host keys and every piece keeps its date
+and sources, the later pieces arriving without other host keys; an update keeps both; a move keeps the trait's date
+and sources only, so the host gives the new explicit_info item an id of that bucket. Every item an operation writes passes ``_merge._scrub``.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from everalgo.user_memory.profile._items import _OBSERVED_AT, _Item
+from everalgo.user_memory.profile._items import _OBSERVED_AT, _Item, _join_sources
 from everalgo.user_memory.profile._merge import _ITEM_MODELS, _dedupe, _identity_key, _scrub
 
 if TYPE_CHECKING:
@@ -110,8 +110,9 @@ def apply_compact_ops(  # noqa: C901  — one branch per operation kind and refu
                 refused += 1
                 continue
             items = [buckets[bucket][i] for i in indices]
-            # The merged item stands for all of them: the first one's host keys, the newest of their dates.
-            keys = _host_keys(items[0])
+            # The merged item stands for all of them: the first one's host keys, the newest of their dates, all their
+            # sources.
+            keys = {**_host_keys(items[0]), **_join_sources(*items)}
             dates = [it.observed_at for it in items if it.observed_at is not None]
             if dates:
                 keys[_OBSERVED_AT] = max(dates)
@@ -131,8 +132,9 @@ def apply_compact_ops(  # noqa: C901  — one branch per operation kind and refu
             origin = buckets[bucket][index]
             keys = _host_keys(origin)
             date = {_OBSERVED_AT: origin.observed_at} if origin.observed_at is not None else {}
+            date |= _join_sources(origin)
             # The first piece that builds carries on the item itself, host keys included, even when an earlier piece
-            # was refused; the others are new items that keep only its date.
+            # was refused; the others are new items that keep only its date and sources.
             built: list[_Item] = []
             for piece in pieces:
                 piece_item = _build(bucket, piece, date if built else keys)
@@ -148,11 +150,13 @@ def apply_compact_ops(  # noqa: C901  — one branch per operation kind and refu
             if bucket != "implicit_traits" or "explicit_info" not in result or not _claim(bucket, [index]):
                 refused += 1
                 continue
-            # The trait becomes a new explicit_info item, appended to that bucket, that keeps the trait's date and none
-            # of its host keys: a host's ids are minted per bucket (an implicit_traits id cannot address an
-            # explicit_info item), so the host gives the moved item a fresh one, as it did after a rewrite COMPACT.
+            # The trait becomes a new explicit_info item, appended to that bucket, that keeps the trait's date and
+            # sources and none of its other host keys: a host's ids are minted per bucket (an implicit_traits id
+            # cannot address an explicit_info item), so the host gives the moved item a fresh one, as it did after a
+            # rewrite COMPACT.
             origin = buckets[bucket][index]
             date = {_OBSERVED_AT: origin.observed_at} if origin.observed_at is not None else {}
+            date |= _join_sources(origin)
             moved = _build("explicit_info", op.get("data") or {}, date)
             if moved is None:
                 used[bucket].discard(index)

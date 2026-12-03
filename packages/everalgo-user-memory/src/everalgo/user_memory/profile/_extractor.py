@@ -450,7 +450,11 @@ class ProfileExtractor:
         )
 
         data = await _call_llm_for_profile_init(self._llm, messages, reply=_EPISODE_INIT.reply)
-        data = check_init_items(data, episodes, lists.pending) if self._item_checks else unchecked_init_items(data)
+        data = (
+            check_init_items(data, episodes, lists.pending)
+            if self._item_checks
+            else unchecked_init_items(data, episodes)
+        )
         observed_at = episodes[-1].timestamp
         enter_matters(
             lists.do_not_record,
@@ -601,7 +605,7 @@ class ProfileExtractor:
         operations = (
             check_update_ops(data["operations"], episodes, stored, lists.pending, tz=tz)
             if self._item_checks
-            else unchecked_update_ops(data["operations"])
+            else unchecked_update_ops(data["operations"], episodes)
         )
         enter_matters(
             lists.do_not_record,

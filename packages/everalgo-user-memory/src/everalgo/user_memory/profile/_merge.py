@@ -1,7 +1,7 @@
 """Merging an UPDATE reply's ops into the stored profile, deduplication, and the profile built from its buckets.
 
 Reply items become stored items here and take their ``observed_at``; a host's own keys on a stored item ride
-through every merge untouched. Every item a reply writes passes :func:`_scrub` on its way in, and an add into
+through every merge untouched, except an item's sources (``_items``), which every update and dropped duplicate adds to. Every item a reply writes passes :func:`_scrub` on its way in, and an add into
 ``implicit_traits`` is refused unless the caller allows new traits.
 """
 
@@ -22,8 +22,10 @@ from everalgo.user_memory.profile._items import (
     _dated_buckets,
     _Item,
     _item_label,
+    _join_sources,
     _label,
     _normalize,
+    _with_sources,
 )
 from everalgo.utils import ascii_width
 
@@ -137,8 +139,8 @@ def _description_change(item: _Item, patch: Mapping[str, Any], *, observed_at: i
 
 
 def _patched(item: _Item, patch: Mapping[str, Any]) -> _Item:
-    """``item`` with ``patch`` merged over the fields it holds, revalidated."""
-    return item.model_validate({**item.model_dump(exclude_unset=True), **patch})
+    """``item`` with ``patch`` merged over the fields it holds, revalidated; the patch's sources join the item's."""
+    return item.model_validate({**item.model_dump(exclude_unset=True), **patch, **_join_sources(item, patch)})
 
 
 @dataclass
@@ -338,8 +340,9 @@ def _collect_indexed(op: dict[str, Any], slot: _BucketOps, *, items: Sequence[_I
     if stale_since is not None and _description_change(items[idx], data, observed_at=observed_at) == "rewrite":
         _log_stale_op(op, item_observed_at=stale_since, batch_observed_at=observed_at)
         return False
-    # An update is a partial merge, so two of them on one index accumulate rather than replace.
-    slot.updates[idx] = {**slot.updates.get(idx, {}), **data}
+    # An update is a partial merge, so two of them on one index accumulate rather than replace, sources included.
+    earlier = slot.updates.get(idx, {})
+    slot.updates[idx] = {**earlier, **data, **_join_sources(earlier, data)}
     return True
 
 
@@ -392,17 +395,21 @@ def _apply_bucket_ops(bucket: str, items: Sequence[_Item], bucket_ops: _BucketOp
 
 
 def _dedupe(items: list[_Item], *, source: str) -> list[_Item]:
-    """A new list without the items whose identity already appeared; a blank-description item is always kept."""
+    """A new list without the items whose identity already appeared; a blank-description item is always kept.
+
+    The first copy is kept, and the sources of every later copy join its own.
+    """
     kept: list[_Item] = []
-    seen: set[str] = set()
+    seen: dict[str, int] = {}
     for item in items:
         key = _identity_key(item.description)
         if key is None:
             kept.append(item)
             continue
         if key in seen:
+            kept[seen[key]] = _with_sources(kept[seen[key]], item)
             continue
-        seen.add(key)
+        seen[key] = len(kept)
         kept.append(item)
     if dropped := len(items) - len(kept):
         logger.warning("profile duplicates dropped: source=%s count=%d", source, dropped)

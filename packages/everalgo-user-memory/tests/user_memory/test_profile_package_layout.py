@@ -3,7 +3,8 @@
 - Its modules import one another in one direction only: ``_extractor`` over ``_stages``, ``_replies``, ``_render``,
   ``_do_not_record``, ``_pending``, ``_compact_ops`` and ``_merge``; ``_stages`` over ``_replies``; ``_do_not_record``
   over ``_pending`` and ``_merge``; ``_compact_ops`` and ``_pending`` over ``_merge`` and ``_items``;
-  ``_render`` and ``_merge`` over ``_items`` alone, never each other.
+  ``_render`` and ``_merge`` over ``_items`` alone, never each other; ``_sources`` over ``_pending``, ``_merge`` and
+  ``_items``, re-exported by ``__init__`` beside ``_extractor``.
 - Every logger in the package is the package's own, the name hosts collect the log contract under.
 
 Imports are read from the source with ``ast``, so a check needs nothing importable beyond the package's location.
@@ -21,7 +22,7 @@ _PACKAGE_DIR = Path(profile_package.__file__).parent
 
 #: The sibling modules each module may import; ``__init__`` re-exports from ``_extractor`` only.
 _ALLOWED_SIBLINGS: dict[str, frozenset[str]] = {
-    "__init__": frozenset({"_extractor"}),
+    "__init__": frozenset({"_extractor", "_sources"}),
     "_extractor": frozenset(
         {"_stages", "_replies", "_render", "_do_not_record", "_pending", "_compact_ops", "_merge", "_items"}
     ),
@@ -32,6 +33,8 @@ _ALLOWED_SIBLINGS: dict[str, frozenset[str]] = {
     "_do_not_record": frozenset({"_pending", "_merge"}),
     # The Episode item checks (quote, pending patterns), held entries passing _merge's scrub.
     "_pending": frozenset({"_merge", "_items"}),
+    # What a host runs without the model when Episodes are deleted: items' sources, dates read as _pending reads them.
+    "_sources": frozenset({"_items", "_merge", "_pending"}),
     "_replies": frozenset(),
     "_render": frozenset({"_items"}),
     "_merge": frozenset({"_items"}),

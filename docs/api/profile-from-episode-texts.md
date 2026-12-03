@@ -54,7 +54,9 @@ A non-empty sequence of `everalgo.types.Episode` values, each with a non-blank `
 
 EverAlgo uses non-blank `owner_name` when available and falls back to `owner_id` otherwise. It excludes Episodes whose narrative does not contain the resolved target reference. At least one Episode must contain it.
 
-Pass only the Episodes that are new to the stored profile since the previous call (see [EverOS responsibilities](#everos-responsibilities)). EverOS must deduplicate Episodes before the call; this API does not receive storage identifiers.
+Pass only the Episodes that are new to the stored profile since the previous call (see [EverOS responsibilities](#everos-responsibilities)). EverOS must deduplicate Episodes before the call.
+
+An Episode may carry the host's id for it as the extra field `source_id` (a non-blank string). It is never shown to the model; items record it as their sources (see [Item sources](#item-sources)). Without it nothing changes.
 
 ### `owner_id`
 
@@ -236,6 +238,20 @@ Entries never expire. When a call leaves the list longer than it started and pas
 
 The returned `do_not_record` is the whole list as it now stands. It is returned when it is not empty or when `old_profile` carried the field, so an empty list means every matter was withdrawn: the host replaces the stored list with it, since keeping or merging the old value would go on keeping out what the person allowed.
 
+## Item sources
+
+When the Episodes carry `source_id`, every item the Episode path writes records in its extra field `source_ids` the ids of the Episodes it came from, oldest first, and so does every pending entry. Recording sources calls no model and changes nothing the model is shown: the messages of every call are byte for byte those of a call without ids.
+
+- **Which Episodes.** With the item checks on, every narrative of the batch holding one of the item's quotes, not only the first found. An update that keeps its item's description needs no quote; it records the narratives holding its quote when it has one, else those of the days its new grounding names that the stored grounding does not, else the whole batch, and nothing when it changes neither description nor grounding. With the checks off, every item written records the whole batch.
+- **Sources only grow.** An update joins its sources to the item's: the new wording can still carry what the earlier Episodes said. A dropped duplicate gives its sources to the copy kept; a COMPACT or REGROUP merge joins those of every item it merges; split pieces and a moved trait keep the item's. A confirmed pending entry gives its sources to the item it becomes.
+- **Cap.** At most the newest 32 ids are kept.
+- **`source_ids_incomplete: true`** says the item may also come from Episodes it does not list: the cap dropped ids, an item stored without sources went into it, or a hit Episode carried no id.
+
+Two functions use the sources without calling the model:
+
+- **`drop_deleted_sources(profile, deleted)`** takes deleted Episodes (their `source_id` values) out of a stored profile and returns a `SourceCleanup`. An item every id of which was deleted, not incomplete and not inferred, is removed (`removed`). An item that lost some ids keeps the rest and is marked `source_ids_lost: true` (`lost`): what it says may still come from a deleted Episode, and only reading its remaining Episodes again can tell. Items recording no sources are left as they are (`unsourced`): nothing tells whether a deleted Episode is in them. A pending entry naming a deleted id is dropped. The do-not-record list stays, since deleting a conversation does not withdraw a request made in it. The returned `profile` has its `summary` derived again from its items and keeps its `timestamp` and extras.
+- **`infer_sources(profile, episodes, tz=UTC)`** fills in sources for the items and pending entries stored before the host passed ids: the Episodes of `episodes` observed on a day the item's grounding names or on the day of its `observed_at`, marked `source_ids_inferred: true`. `drop_deleted_sources` never removes an inferred item outright; it marks it lost. An item no Episode matches keeps recording none. Pass the same `tz` the extractor was called with.
+
 ## Identification numbers
 
 An item whose description carries an identification or account number — 12 or more digits, ASCII or fullwidth, optionally separated by spaces or hyphens, with an optional trailing X — is dropped, on both paths and in every stage, pending entries included. Such a number in `evidence` or `basis` is masked as `***` and the item kept. A phone number with a country code, a landline with its area code, or years written together can match the pattern and are treated the same way.
@@ -275,6 +291,8 @@ Before calling EverAlgo, EverOS must:
 7. Assemble and pass the complete current `explicit_info` category snapshot as `categories`, or pass `None` when no category is currently available.
 8. Persist the returned Profile — `timestamp`, per-item `observed_at` and both extras included, since the next call reads them — and advance the watermark only after the persist succeeds; EverAlgo remains stateless. Replace the stored extras with the returned ones, an empty list included.
 9. Keep `do_not_record` and `pending` out of anything shown to the end user, and clear, export or delete them together with the profile: `pending` holds content read from the conversations that is not yet in the profile.
+10. To record item sources, set `source_id` on each Episode (for example its entry id), persist the `source_ids*` item fields with the items, and keep them out of what the end user is shown unless the product decides otherwise.
+11. When the host deletes Episodes, call `drop_deleted_sources` with their IDs and the owner's stored profile. Persist the result under the same concurrency control as extraction. Items in `lost` and `unsourced` may still contain deleted content. If the host must remove all deleted content, rebuild the profile from the live Episodes. `infer_sources` can help flag old items, but a date match can miss a source and does not replace a rebuild.
 
 The current EverOS Episode row already carries the Episode identifier, narrative text, observation timestamp, and `owner_id`. It does not carry `owner_name`, so the upstream integration should resolve the name from participant metadata when available and otherwise rely on the `owner_id` fallback.
 
